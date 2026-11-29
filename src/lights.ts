@@ -2,6 +2,30 @@ import { pickLight } from './selector.ts';
 import { getPower, setPower } from './switchbot.ts';
 import type { Config } from './types.ts';
 
+// The cloud API answers "success" as soon as it accepts a command, even when it cannot reach the device
+// (e.g. a Wi-Fi bulb that lost its cloud connection after a power blip / router reboot; the SwitchBot app
+// still works over Bluetooth). Read the state back and say so in the log. Runs in the background.
+const VERIFY_DELAYS_MS = [3_000, 5_000, 10_000];
+
+async function verifyPower(config: Config, lightId: string, deviceId: string, want: boolean): Promise<void> {
+    let last: boolean | null = null;
+    for (const delay of VERIFY_DELAYS_MS) {
+        await Bun.sleep(delay);
+        last = await getPower(config.switchbot, deviceId);
+        if (last === null || last === want) {
+            if (last === want) {
+                console.info(`[INFO] Verified: light "${lightId}" (${deviceId}) is ${want ? 'ON' : 'OFF'}`);
+            }
+            return;
+        }
+    }
+    console.error(
+        `[ERROR] Light "${lightId}" (${deviceId}) did not turn ${want ? 'ON' : 'OFF'}: SwitchBot accepted the command but the device still reports ${last ? 'ON' : 'OFF'} ` +
+            'after ~18 s. It has probably lost its cloud (Wi-Fi) connection, e.g. after a power blip or router reboot; the app works over Bluetooth only. ' +
+            'Power-cycle it (wall switch off/on for ~10 s) or redo its Wi-Fi setup in the SwitchBot app.',
+    );
+}
+
 // Turn on only the light picked for the current time (and turn the others off),
 // or turn every light off.
 export async function applyPower(config: Config, on: boolean): Promise<void> {
@@ -18,6 +42,7 @@ export async function applyPower(config: Config, on: boolean): Promise<void> {
             if (light.id === target) {
                 console.info(`[INFO] Turning ON light "${light.id}" (${deviceId})`);
                 await setPower(config.switchbot, deviceId, true);
+                void verifyPower(config, light.id, deviceId, true);
                 return;
             }
 
@@ -29,6 +54,7 @@ export async function applyPower(config: Config, on: boolean): Promise<void> {
             }
             console.info(`[INFO] Turning OFF light "${light.id}" (${deviceId})`);
             await setPower(config.switchbot, deviceId, false);
+            void verifyPower(config, light.id, deviceId, false);
         }),
     );
 

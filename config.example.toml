@@ -63,3 +63,11 @@ light = "spots"
 
 # Light to use when no schedule matches the current time. Leave empty to turn on nothing.
 default_light = "ceiling"
+
+# Optional. SwitchBot Cloud API requests are retried (network down, timeout, 429, 5xx, hub offline)
+# until max_wait_seconds have passed since the first attempt, so that a command sent while the router
+# reboots (e.g. at 04:00) is still delivered once the internet is back. Defaults shown.
+# [http]
+# timeout_seconds = 15
+# max_wait_seconds = 900
+# retry_delay_seconds = 2
