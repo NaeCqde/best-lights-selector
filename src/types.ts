@@ -1,3 +1,5 @@
+import type { HttpOptions } from './switchbot.ts';
+
 export type SwitchBotConfig = {
     token: string;
     secret: string;
@@ -34,6 +36,7 @@ export type Schedule = {
 
 export type Config = {
     switchbot: SwitchBotConfig;
+    http: HttpOptions;
     matter: MatterConfig;
     lights: Light[];
     schedules: Schedule[];

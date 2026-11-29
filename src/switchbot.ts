@@ -29,27 +29,92 @@ function signedHeaders(config: SwitchBotConfig): Record<string, string> {
     };
 }
 
+// Retry policy. The router may be rebooted (e.g. 04:00) and the internet is gone for several
+// minutes; requests are retried until `maxWaitMs` has passed since the first attempt, then fail.
+export type HttpOptions = {
+    /** Timeout of each attempt, in milliseconds. */
+    timeoutMs: number;
+    /** Give up after this long in total (all attempts and waits), in milliseconds. */
+    maxWaitMs: number;
+    /** Wait before the first retry, in milliseconds (doubled each time, at most 30 s). */
+    retryDelayMs: number;
+};
+
+export const DEFAULT_HTTP: HttpOptions = { timeoutMs: 15_000, maxWaitMs: 15 * 60_000, retryDelayMs: 2_000 };
+
+let http: HttpOptions = DEFAULT_HTTP;
+
+export function setHttpOptions(options: HttpOptions): void {
+    http = options;
+}
+
+const MAX_DELAY_MS = 30_000;
+// SwitchBot body statusCode: 161 / 171 = device (hub) offline, 190 = device internal error.
+// They can clear up by themselves after the network comes back.
+const RETRYABLE_STATUS_CODES = new Set([161, 171, 190]);
+
 async function request<T>(
     config: SwitchBotConfig,
     method: 'GET' | 'POST',
     path: string,
     body?: unknown,
 ): Promise<T> {
-    const response = await fetch(BASE_URL + path, {
-        method,
-        headers: signedHeaders(config),
-        body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    if (!response.ok) {
-        throw new Error(
-            `[ERROR] SwitchBot ${method} ${path}: ${response.status} ${response.statusText}`,
-        );
+    const label = `SwitchBot ${method} ${path}`;
+    const startedAt = Date.now();
+
+    for (let attempt = 1; ; attempt++) {
+        let reason: string;
+        let retryable: boolean;
+        let waitMs = Math.min(http.retryDelayMs * 2 ** (attempt - 1), MAX_DELAY_MS);
+
+        try {
+            // Signed again for every attempt (new timestamp and nonce)
+            const response = await fetch(BASE_URL + path, {
+                method,
+                headers: signedHeaders(config),
+                body: body === undefined ? undefined : JSON.stringify(body),
+                signal: AbortSignal.timeout(http.timeoutMs),
+            });
+            if (response.ok) {
+                const json = (await response.json()) as ApiResponse<T>;
+                if (json.statusCode === 100) {
+                    if (attempt > 1) {
+                        console.info(`[INFO] ${label}: succeeded on attempt ${attempt} (${Date.now() - startedAt} ms)`);
+                    }
+                    return json.body as T;
+                }
+                reason = `statusCode ${json.statusCode}: ${json.message}`;
+                retryable = RETRYABLE_STATUS_CODES.has(json.statusCode);
+            } else {
+                reason = `HTTP ${response.status} ${response.statusText}`;
+                retryable = response.status === 429 || response.status >= 500;
+                const retryAfter = Number(response.headers.get('retry-after'));
+                if (Number.isFinite(retryAfter) && retryAfter > 0) {
+                    waitMs = Math.min(retryAfter * 1000, MAX_DELAY_MS);
+                }
+                await response.body?.cancel();
+            }
+        } catch (error) {
+            // Network down (DNS, connection refused/reset), timeout
+            retryable = true;
+            reason =
+                error instanceof Error
+                    ? error.name === 'TimeoutError'
+                        ? `timeout (${http.timeoutMs} ms)`
+                        : `${error.name}: ${error.message}`
+                    : String(error);
+        }
+
+        const elapsed = Date.now() - startedAt;
+        if (!retryable) {
+            throw new Error(`[ERROR] ${label}: ${reason}`);
+        }
+        if (elapsed + waitMs > http.maxWaitMs) {
+            throw new Error(`[ERROR] ${label}: ${reason} (gave up after ${attempt} attempts, ${Math.round(elapsed / 1000)} s)`);
+        }
+        console.warn(`[WARN] ${label}: ${reason}; retrying in ${waitMs} ms (attempt ${attempt + 1}, ${Math.round(elapsed / 1000)} s elapsed)`);
+        await Bun.sleep(waitMs);
     }
-    const json = (await response.json()) as ApiResponse<T>;
-    if (json.statusCode !== 100) {
-        throw new Error(`[ERROR] SwitchBot ${method} ${path}: ${json.message}`);
-    }
-    return json.body as T;
 }
 
 export type DeviceList = {
@@ -73,7 +138,8 @@ export async function getPower(config: SwitchBotConfig, deviceId: string): Promi
         if (status?.power === 'on') return true;
         if (status?.power === 'off') return false;
         return null;
-    } catch {
+    } catch (error) {
+        console.error(`[ERROR] Could not read the power state of ${deviceId}:`, error);
         return null;
     }
 }
