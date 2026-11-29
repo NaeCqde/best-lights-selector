@@ -2,6 +2,7 @@ import { parse } from 'smol-toml';
 
 import { findSettingsFile } from './settings.ts';
 import { resolveNetworkInterface } from './network.ts';
+import { DEFAULT_HTTP, type HttpOptions } from './switchbot.ts';
 import type { Config, Light, MatterConfig, Schedule, SwitchBotConfig } from './types.ts';
 
 const DEFAULT_CONFIG_PATH = 'config.toml';
@@ -33,6 +34,24 @@ function parseSwitchBot(raw: any): SwitchBotConfig {
         throw new Error('[ERROR] [switchbot] "token" and "secret" must not be empty');
     }
     return { token: raw.token, secret: raw.secret };
+}
+
+function parseHttp(raw: any): HttpOptions {
+    const read = (name: string, fallbackMs: number, min: number): number => {
+        const value = raw?.[name];
+        if (value === undefined) {
+            return fallbackMs;
+        }
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < min) {
+            throw new Error(`[ERROR] http.${name} must be a number >= ${min}`);
+        }
+        return Math.round(value * 1000);
+    };
+    return {
+        timeoutMs: read('timeout_seconds', DEFAULT_HTTP.timeoutMs, 1),
+        maxWaitMs: read('max_wait_seconds', DEFAULT_HTTP.maxWaitMs, 0),
+        retryDelayMs: read('retry_delay_seconds', DEFAULT_HTTP.retryDelayMs, 0.1),
+    };
 }
 
 function parseMatter(raw: any): MatterConfig {
@@ -127,6 +146,7 @@ export async function loadConfig(path: string = resolveConfigPath()): Promise<Co
     const raw = parse(await file.text()) as any;
 
     const switchbot = parseSwitchBot(raw.switchbot);
+    const http = parseHttp(raw.http);
     const matter = parseMatter(raw.matter);
     const lights = parseLights(raw.lights);
     const schedules = parseSchedules(raw.schedules, lights);
@@ -138,7 +158,7 @@ export async function loadConfig(path: string = resolveConfigPath()): Promise<Co
         );
     }
 
-    return { switchbot, matter, lights, schedules, defaultLight };
+    return { switchbot, http, matter, lights, schedules, defaultLight };
 }
 
 // Config path: `--config <path>` / `-c <path>`, otherwise config.toml in the current directory (only when it has none, the one next to the executable).

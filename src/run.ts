@@ -2,10 +2,13 @@ import { Endpoint, Environment, Logger, LogLevel, ServerNode, VendorId } from '@
 import { OnOffLightDevice } from '@matter/main/devices';
 
 import { loadConfig } from './config.ts';
+import { setHttpOptions } from './switchbot.ts';
 import { applyPower, isInSync } from './lights.ts';
 import { watchSchedule } from './selector.ts';
 
 const config = await loadConfig();
+setHttpOptions(config.http);
+console.info(`[INFO] SwitchBot requests: timeout ${config.http.timeoutMs} ms, retry up to ${config.http.maxWaitMs / 1000} s`);
 
 Logger.level = {
     debug: LogLevel.DEBUG,
