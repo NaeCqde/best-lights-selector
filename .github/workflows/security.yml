@@ -301,6 +301,7 @@ jobs:
                   printf '%s' "$PROMPT" > "$RUNNER_TEMP/prompt.txt"
                   # --read-only and --cap-drop, with the runner's own uid: inside the container the only writable place is
                   # /out besides /tmp. The host paths of the runner (and the token files of later steps) are not mounted.
+                  rm -f "$RUNNER_TEMP"/_runner_file_commands/* 2>/dev/null || true
                   docker run --rm \
                       --user "$(id -u):$(id -g)" \
                       --read-only --tmpfs /tmp \
